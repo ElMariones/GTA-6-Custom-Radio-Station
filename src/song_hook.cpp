@@ -72,19 +72,21 @@ uint32_t station_of(const uint64_t* entity)
     return h;
 }
 
-// Plays Custom: its radio's station is Custom, and either the game has a song line for it (radio on and
-// playing) or it is the vehicle the plugin knows plays Custom (no game song underneath: silent copy).
-bool plays_custom(const uint64_t* entity, uint32_t game_line)
+// Which of our Custom stations the entity plays: its radio's station is one of our slots (exact, with the
+// game's lookup), or, without that lookup, it is the vehicle / a radio the plugin knows plays Custom
+// (then the answer is the active slot, as before). -1 = not ours.
+int plays_custom(const uint64_t* entity, uint32_t game_line)
 {
     const uint64_t lo = entity[0], hi = entity[1];
     const bool known = lo == g_veh_lo.load(std::memory_order_relaxed) && hi == g_veh_hi.load(std::memory_order_relaxed);
     (void)game_line;
-    if (g_station_of) return station_of(entity) == kCustomHash;
-    if (known) return true;
+    if (g_station_of) return wheel_slot_of_hash(station_of(entity));
+    if (known) return wheel_active_slot();
     const int n = g_radio_n.load(std::memory_order_acquire);
     for (int i = 0; i < n && i < kMaxRadios; ++i)
-        if (lo == g_radio_lo[i].load(std::memory_order_relaxed) && hi == g_radio_hi[i].load(std::memory_order_relaxed)) return true;
-    return false;
+        if (lo == g_radio_lo[i].load(std::memory_order_relaxed) && hi == g_radio_hi[i].load(std::memory_order_relaxed))
+            return wheel_active_slot();
+    return -1;
 }
 
 std::atomic<unsigned long long> g_last_radio_answer_ms{0};   // a speaker's menu asked for Custom's line
@@ -103,9 +105,12 @@ uint32_t answer(int which, const uint64_t* entity)
     // Custom may have a game song underneath (game sound keeps the copied station's songs): its name is
     // never shown; whatever plays Custom (car, speaker) gets Custom's own lines.
     const bool player = lo == g_player_lo.load(std::memory_order_relaxed) && hi == g_player_hi.load(std::memory_order_relaxed);
-    if (!(lo | hi) || !plays_custom(entity, r)) {
-        return r;
-    }
+    if (!(lo | hi)) return r;
+    const int slot = plays_custom(entity, r);
+    if (slot < 0) return r;
+    // Another of our stations than the one the plugin plays: no line at all (never the template
+    // station's own song names underneath).
+    if (slot != wheel_active_slot()) return 0;
     const bool known_car = lo == g_veh_lo.load(std::memory_order_relaxed) && hi == g_veh_hi.load(std::memory_order_relaxed);
     if (!player && !known_car) g_last_radio_answer_ms.store(GetTickCount64(), std::memory_order_relaxed);
     if (!text_hook_ready()) return r;

@@ -22,6 +22,12 @@ struct YtTrack {
     double duration = 0;   // seconds, 0 = unknown
 };
 
+// A song of an extra Custom station's music folder: id = "file:" + the file's full path (UTF-8). It plays
+// like a local file: never downloaded, cached, pinned or measured as a YouTube song.
+inline bool folder_track(const std::string& id) { return id.rfind("file:", 0) == 0; }
+// The file of a folder track (empty when id isn't one).
+std::wstring folder_track_path(const std::string& id);
+
 struct YtConfig {
     std::wstring dir;           // plugins\gta6-custom-radio
     bool auto_download = true;  // fetch missing tools

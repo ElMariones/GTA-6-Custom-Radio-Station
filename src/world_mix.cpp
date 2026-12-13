@@ -91,17 +91,23 @@ bool roll(uint64_t key)
 }
 
 // The mode applied to one pick. again() asks the game once more; who/what identify the asker.
+// A pick landing on an EXTRA Custom station (slot >= 1) is always picked again, in every mode: those
+// stations have no genre and are only for the player. Custom itself (slot 0) follows the mode.
 template <class Again>
 uint64_t apply(uint64_t st, Again again, uint64_t who, uint64_t what)
 {
     const Mode mode = g_mode;
-    if (mode == Mode::genre) return st;
-    const uint64_t custom = (uint64_t)wheel_clone();
-    if (!custom) return st;
-    for (int i = 0; i < 8 && st == custom; ++i) st = again();
-    if (st == custom) st = 0;   // nothing but Custom came up: no station, like an empty pick
+    const uint64_t custom = (uint64_t)wheel_clone(0);
+    auto repick = [&](uint64_t s) {
+        if (!s) return false;
+        const int slot = wheel_slot_of_station((uintptr_t)s);
+        return slot >= 1 || (slot == 0 && mode != Mode::genre);
+    };
+    for (int i = 0; i < 8 && repick(st); ++i) st = again();
+    if (repick(st)) st = 0;   // nothing but our stations came up: no station, like an empty pick
+    if (mode == Mode::genre || !custom) return st;
     // Hand the game Custom only while it is really in the station list (it can drop out until re-added).
-    if (mode == Mode::any && st && roll(mix64(who * 31 + mix64(what) + mix64(st))) && wheel_custom_on_wheel())
+    if (mode == Mode::any && st && roll(mix64(who * 31 + mix64(what) + mix64(st))) && wheel_station_on_wheel(0))
         st = custom;
     return st;
 }
@@ -252,7 +258,9 @@ void world_mix_set_policy(LogFn L, const char* world_genre, int share, bool hook
                     : name == "any" ? Mode::any : Mode::genre;
     g_share = share < 0 ? 0 : share > 100 ? 100 : share;
     if (!hooks) { g_mode = Mode::genre; return; }
-    if (mode != Mode::genre && !install(L)) { g_mode = Mode::genre; return; }
+    // Extra Custom stations need the hooks in every mode (their picks are always made again).
+    const bool need_hooks = mode != Mode::genre || wheel_station_count() > 1;
+    if (need_hooks && !install(L)) { g_mode = Mode::genre; return; }
     if (g_mode == mode) return;
     g_mode = mode;
     if (mode == Mode::none)

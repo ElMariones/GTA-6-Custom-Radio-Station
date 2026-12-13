@@ -128,6 +128,28 @@ See the [menu guide](docs/pause-row.md) for editing and the [settings reference]
 
 The **CUSTOM** artwork is built in. Put a square `logo.png` (ideally 256 × 256) beside `radio.ini` and restart to use your own. To restore the artwork, move your image out, keep `custom_logo=logo.png` and `station_icon=-1`, then restart. Leave `custom_logo=` empty to use the game's icon instead.
 
+### More Custom stations
+
+Put up to seven more stations on the radio wheel, each with its own name and music folder. Open `stations.txt` in your [radio folder](#where-your-files-live) (the mod creates it on first start), add a block per station and restart the game:
+
+```ini
+[station]
+name=Chill FM
+music=music-chill
+icon=-1
+
+[station]
+name=Rock Nights
+music=D:\Music\Rock
+icon=5
+```
+
+- **name:** shown on the wheel. With **Show song** on, the station you're listening to shows its song like Custom.
+- **music:** a folder inside the radio folder (created if missing) or a full path. Subfolders are scanned and new songs are picked up while you play, like `music`.
+- **icon:** `-1` shows Custom's logo (your `logo.png`), `0` the old Custom icon, `1`–`22` the logo of that game station. The game lets the mod replace only one logo picture, so use a game station's logo to tell the extra stations apart.
+
+Tuning to an extra station plays its folder; tuning back to Custom brings back Custom's own source (Local Files, YouTube, Plex or Spotify). Source switching, volume, skipping and seeking work the same on every station. Extra stations play only local files, aren't picked by other drivers or shops, and only one of your stations plays at a time. If another of them plays nearby at the same moment, you hear the game's own music there instead.
+
 ### Fonts and button icons
 
 Open `radio-menu-theme` in the radio folder. Replace `body.ttf` or `heading.ttf`, or swap individual PNGs in `prompts` using the [same filenames](src/menu_prompts.hpp). Restart the game. The installer fills in missing files without replacing your overrides. The fonts aren't installed in Windows. If the theme doesn't load, the mod has fallback fonts and button graphics.
@@ -184,7 +206,7 @@ Turn off **Custom Radio** in the launcher but leave the integrated host on. Sele
 
 Larp usually keeps its executable in `bin`. If `vodka.exe` is in the main folder, look for `plugins` right there.
 
-**Back up** `music`, `removed-music`, `radio.ini`, `youtube.txt`, `plex.txt`, `logo.png` and any custom theme files before moving installations.
+**Back up** `music`, `removed-music`, `radio.ini`, `youtube.txt`, `plex.txt`, `stations.txt` (and your extra stations' music folders), `logo.png` and any custom theme files before moving installations.
 
 <details>
 <summary>Free up space or reset saved playback</summary>

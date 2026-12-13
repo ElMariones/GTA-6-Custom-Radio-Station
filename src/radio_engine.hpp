@@ -26,6 +26,7 @@ struct Station {
     std::string  url;    // empty = local music station
     bool youtube = false;   // url is a YouTube / YouTube Music link (songs come from set_tracks)
     int  media = 0;         // 1 = Spotify, 2 = Apple Music: an app / web player steered through Windows' media controls
+    int group = 0;  // which Custom station (0 = the main Custom, 1.. = extra wheel stations)
 };
 
 struct NowPlaying {
@@ -89,8 +90,12 @@ public:
     // plays moves to the next one.
     void         set_station_off(int i, bool off);
     bool         station_off(int i) const { return i >= 0 && i < kMaxStations && off_[i].load(); }
-    int          visible_count() const;          // sources on Custom (not taken off)
+    // Sources are grouped by Station::group (one group per Custom station on the wheel): next/prev_station,
+    // visible_count and visible_pos only count the group of the source that plays now. select_station can
+    // pick a source of another group (that is how the plugin switches between Custom stations).
+    int          visible_count() const;          // sources on this Custom station (not taken off)
     int          visible_pos(int i) const;       // its place among them, from 0
+    int          station_group(int i) const;     // Station::group of source i, -1 = no such source
 
     // Now playing, from the file's tags (or the file name / stream title).
     // now_playing_seq() changes every time it changes, so callers can poll cheaply.

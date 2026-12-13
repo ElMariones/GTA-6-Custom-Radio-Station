@@ -822,14 +822,20 @@ bool RadioEngine::select_station(int i)
     return true;
 }
 
+int RadioEngine::station_group(int i) const
+{
+    return (i >= 0 && i < count()) ? stations_[i].group : -1;
+}
+
 void RadioEngine::next_station()
 {
     const int n = count();
     if (n == 0) return;
     int i = station_.load();
-    for (int k = 0; k < n; ++k) {   // the next one not taken off
+    const int g = station_group(i);
+    for (int k = 0; k < n; ++k) {   // the next one of this Custom station not taken off
         i = (i + 1) % n;
-        if (!station_off(i)) break;
+        if (!station_off(i) && stations_[i].group == g) break;
     }
     requested_media_ = -1;
     station_ = i;
@@ -841,9 +847,10 @@ void RadioEngine::prev_station()
     const int n = count();
     if (n == 0) return;
     int i = station_.load();
+    const int g = station_group(i);
     for (int k = 0; k < n; ++k) {
         i = (i + n - 1) % n;
-        if (!station_off(i)) break;
+        if (!station_off(i) && stations_[i].group == g) break;
     }
     requested_media_ = -1;
     station_ = i;
@@ -854,20 +861,23 @@ void RadioEngine::set_station_off(int i, bool off)
 {
     if (i < 0 || i >= count()) return;
     off_[i] = off;
+    // Moves on within the same Custom station; when it has no other source, stays.
     if (off && station_.load() == i && visible_count() > 0) next_station();
 }
 
 int RadioEngine::visible_count() const
 {
+    const int g = station_group(station_.load());
     int v = 0;
-    for (int i = 0; i < count(); ++i) v += station_off(i) ? 0 : 1;
+    for (int i = 0; i < count(); ++i) v += !station_off(i) && stations_[i].group == g ? 1 : 0;
     return v;
 }
 
 int RadioEngine::visible_pos(int i) const
 {
+    const int g = station_group(station_.load());
     int v = 0;
-    for (int k = 0; k < i && k < count(); ++k) v += station_off(k) ? 0 : 1;
+    for (int k = 0; k < i && k < count(); ++k) v += !station_off(k) && stations_[k].group == g ? 1 : 0;
     return v;
 }
 
@@ -901,10 +911,13 @@ void RadioEngine::set_tracks(int station, std::vector<YtTrack> tracks)
     std::lock_guard<std::mutex> lk(yt_mu_);
     if (station < 0 || station >= (int)yt_.size()) return;
     // Download one song now, so the station has one ready to start at once the first time too.
-    if (!tracks.empty()) yt_prefetch({tracks[shuffle_ ? (size_t)(GetTickCount64() % tracks.size()) : 0].id});
+    if (!tracks.empty()) {
+        const std::string& first = tracks[shuffle_ ? (size_t)(GetTickCount64() % tracks.size()) : 0].id;
+        if (!folder_track(first)) yt_prefetch({first});   // a folder's songs are files already
+    }
     std::vector<std::string> ids;
-    for (const YtTrack& t : tracks)
-        if (!plex_track(t.id)) ids.push_back(t.id);   // Plex songs are measured as the files they become
+    for (const YtTrack& t : tracks)   // Plex and folder songs are measured as the files they are / become
+        if (!plex_track(t.id) && !folder_track(t.id)) ids.push_back(t.id);
     if (!ids.empty()) level_note_youtube(ids);
     yt_[station] = std::make_shared<const std::vector<YtTrack>>(std::move(tracks));
 }
@@ -1262,7 +1275,10 @@ void RadioEngine::worker()
                     ++order_pos;
                     ++clock_walk;
                 }
-                for (size_t tries = 0; tries < std::min<size_t>(order.size(), 5) && !src && !quit_; ++tries) {
+                // A music folder's songs are files: like Local Music, look through all of them for a readable one.
+                const bool folder_list = folder_track(tracks->front().id);
+                const size_t max_tries = folder_list ? order.size() : std::min<size_t>(order.size(), 5);
+                for (size_t tries = 0; tries < max_tries && !src && !quit_; ++tries) {
                     if (order_pos >= order.size()) reshuffle();
                     if (order.empty()) break;
                     cur_pos = order_pos;
@@ -1277,13 +1293,22 @@ void RadioEngine::worker()
                         if (yt_cached(t.id, have) || yt_downloading(t.id)) yt_prefetch({t.id, next_id});
                         else yt_prefetch({next_id, t.id});
                     }
-                    if (plex_track(t.id)) {
+                    if (folder_track(t.id)) {
+                        // A song of an extra station's music folder: plays like Local Music (its tags, its level key).
+                        src = open_file(folder_track_path(t.id));
+                    } else if (plex_track(t.id)) {
                         src = open_plex(t, [&] { return !quit_ && station_gen_.load() == gen && station_.load() == st; });
                         if (!src && (quit_ || station_gen_.load() != gen || station_.load() != st)) break;   // you moved on
                     } else {
                         src = open_youtube(t);
                     }
-                    if (!src) { log_("custom-radio: skipped %s (couldn't play it)", t.title.c_str()); continue; }
+                    if (!src) {
+                        if (folder_track(t.id))
+                            log_("custom-radio: skipped unreadable file %s", t.id.c_str() + 5);
+                        else
+                            log_("custom-radio: skipped %s (couldn't play it)", t.title.c_str());
+                        continue;
+                    }
                     np_len_ = src->length();
                     np_rate_ = src->rate;
                     np_pos_ = 0;
@@ -1480,7 +1505,12 @@ void RadioEngine::worker()
         }
         if (got < frames && station_gen_.load() == src_gen) {
             // A YouTube song that gave no sound at all: say so, and don't race through the playlist.
-            if (stations_[src_station].youtube && played == 0) {
+            // A music folder's file (extra Custom station) is a local file: no YouTube back-off for it.
+            const bool folder_song = stations_[src_station].youtube && current_song.rfind(L"file:", 0) == 0;
+            if (folder_song && played == 0) {
+                log_("custom-radio: [%s] %s didn't play (couldn't read the file)",
+                     narrow(stations_[src_station].name).c_str(), src->title.c_str());
+            } else if (stations_[src_station].youtube && played == 0) {
                 log_(stations_[src_station].url.rfind("plex:", 0) == 0
                          ? "custom-radio: [%s] %s didn't play (the file from Plex couldn't be read)"
                          : "custom-radio: [%s] %s didn't play (YouTube refused it, or it's unavailable)",

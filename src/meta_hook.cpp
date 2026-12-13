@@ -6,7 +6,7 @@
 // and then find the audRadioStation whose asset is that settings object. Custom's settings object
 // is the plugin's own copy (not in the metadata files), so that lookup returned null and the game
 // could never tune to Custom by name. This hooks 0x4E7E0F0 and answers ONLY for
-// (kCustomHash, type 0x36); every other lookup goes to the game unchanged.
+// (a Custom station's hash, type 0x36), one per wheel slot; every other lookup goes to the game unchanged.
 
 #include "meta_hook.hpp"
 #include "wheel_inject.hpp"
@@ -28,13 +28,20 @@ constexpr uint32_t kTypeRadioStationSettings = 0x36;
 
 using MetaLookupFn = void*(__fastcall*)(void* store, uint32_t hash, uint32_t type);
 MetaLookupFn g_orig = nullptr;
-std::atomic<void*> g_custom_settings{nullptr};
+// One {hash, settings} pair per Custom station slot (slot 0 = kCustomHash). Written by the plugin
+// thread, read lock-free by the game thread: the hash is stored before the settings pointer.
+std::atomic<uint32_t> g_hash[kMaxCustomStations];
+std::atomic<void*> g_settings[kMaxCustomStations];
 bool g_installed = false;
 
 void* __fastcall detour(void* store, uint32_t hash, uint32_t type)
 {
-    if (hash == kCustomHash && type == kTypeRadioStationSettings) {
-        if (void* s = g_custom_settings.load()) return s;
+    if (type == kTypeRadioStationSettings && hash) {
+        for (int k = 0; k < kMaxCustomStations; ++k) {
+            if (hash != g_hash[k].load(std::memory_order_relaxed)) continue;
+            if (void* s = g_settings[k].load(std::memory_order_acquire)) return s;
+            break;
+        }
     }
     return g_orig(store, hash, type);
 }
@@ -80,10 +87,20 @@ bool meta_hook_install(LogFn L)
     DWORD tmp;
     VirtualProtect(target, 16, old, &tmp);
     g_installed = true;
-    L("meta: hooked audio metadata lookup at game+%X (answers only for Custom)", (unsigned)kMetaLookupRva);
+    L("meta: hooked audio metadata lookup at game+%X (answers only for the Custom stations)", (unsigned)kMetaLookupRva);
     return true;
 }
 
-void meta_hook_set_custom_settings(void* settings) { g_custom_settings = settings; }
+void meta_hook_set_station_settings(int slot, void* settings)
+{
+    if (slot < 0 || slot >= kMaxCustomStations) return;
+    const uint32_t h = custom_station_hash(slot);
+    if (!h) return;
+    g_settings[slot].store(nullptr, std::memory_order_release);   // never pair a new hash with old settings
+    g_hash[slot].store(h, std::memory_order_release);
+    g_settings[slot].store(settings, std::memory_order_release);
+}
+
+void meta_hook_set_custom_settings(void* settings) { meta_hook_set_station_settings(0, settings); }
 
 } // namespace fm

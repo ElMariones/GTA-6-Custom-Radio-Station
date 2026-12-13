@@ -126,3 +126,13 @@ Own-player settings apply only when the mod plays audio itself. When game audio 
 | `apple_music` | INI only | `0` | Adds Apple Music if the mod was built with experimental support. Not available in the standard build. |
 | `apple_music_player` | INI only | `auto` | Chooses which Apple Music app or web session to control. Experimental builds also support `window` for window-title metadata. |
 | `apple_music_launch` | INI only | `1` | Opens Apple Music when its source is selected and no player is open. |
+
+## Extra stations (`stations.txt`)
+
+File only; read at startup. Each `[station]` block adds one more station to the radio wheel (up to seven), after Custom. See [More Custom stations](README.md#more-custom-stations).
+
+| Key | Default | What it does |
+| :--- | :--- | :--- |
+| `name` | — (required) | Name on the radio wheel. A block without a name is ignored. |
+| `music` | `music-<name>` | Music folder: a folder in the radio folder, or a full path. Created if missing; subfolders are scanned and changes are picked up while playing. |
+| `icon` | `-1` | Wheel logo: `-1` = Custom's logo (`logo.png` or the bundled artwork), `0` = the legacy Custom icon, `1`–`22` = that game station's logo. |

@@ -23,6 +23,14 @@ bool text_hook_ready();
 // Changes Custom's label text after text_hook_build succeeded (game thread). The game may keep
 // showing the old text until the radio wheel is opened again.
 bool text_hook_set(const std::string& text);
+// Wheel name label of a Custom station slot: 0 -> kCustomLabel, k -> custom_station_hash(k), 0 if out of range.
+uint32_t text_hook_station_label(int slot);
+// Builds the name object of an extra Custom station (slot >= 1; slot 0 = text_hook_build). Works only
+// after text_hook_build succeeded (reuses its template object and text encoding). If the slot already
+// has a name, it is changed instead (like text_hook_set_station). Game thread.
+bool text_hook_build_station(LogFn log, int slot, const std::string& name);
+// Changes a slot's name text (slot 0 = text_hook_set). Same caveats as text_hook_set.
+bool text_hook_set_station(int slot, const std::string& text);
 // The radio wheel's song lines for Custom: sets the text of Custom's song title / artist labels
 // (game thread). An empty string means no label (the game then shows no line).
 bool text_hook_set_song(const std::string& title, const std::string& artist);
@@ -34,7 +42,7 @@ unsigned long long text_hook_wheel_open_ms();
 // The game's own text for a label (e.g. a game station's song line), "" if there is none. Needs
 // text_hook_build first (it learns the game's text encoding). Game thread.
 std::string text_hook_lookup(uint32_t hash);
-// Stop answering Custom's label (falls back to the game's normal lookup).
+// Stop answering Custom's labels, the extra stations' included (falls back to the game's normal lookup).
 void text_hook_disable();
 
 } // namespace fm

@@ -499,8 +499,14 @@ void yt_set_cache_limit(int mb)
     g_cv.notify_all();
 }
 
+std::wstring folder_track_path(const std::string& id)
+{
+    return folder_track(id) ? widen(id.substr(5)) : std::wstring();
+}
+
 void yt_pin_cache(const std::string& id,bool pin)
 {
+    if (folder_track(id)) return;   // not in the cache: nothing to keep
     std::lock_guard<std::mutex> lk(g_mu);
     if (pin) ++g_pinned[id];
     else if (auto it=g_pinned.find(id);it!=g_pinned.end() && --it->second==0) {
@@ -554,6 +560,10 @@ bool yt_tools_ready() { return g_ready; }
 bool yt_cached(const std::string& id, std::wstring& path)
 {
     if (plex_track(id)) return plex_cached(id, path);
+    if (folder_track(id)) {   // a file on disk is always "ready"
+        path = folder_track_path(id);
+        return !path.empty();
+    }
     if (id.empty() || g_cache.empty()) return false;
     WIN32_FIND_DATAW fd;
     HANDLE h = FindFirstFileW((g_cache + L"\\" + widen(id) + L".*").c_str(), &fd);
@@ -575,7 +585,7 @@ bool yt_cached(const std::string& id, std::wstring& path)
 bool yt_downloading(const std::string& id)
 {
     if (plex_track(id)) return plex_downloading(id);
-    if (id.empty() || !g_ready) return false;
+    if (folder_track(id) || id.empty() || !g_ready) return false;
     std::lock_guard<std::mutex> lk(g_mu);
     return g_downloading == id || std::find(g_queue.begin(), g_queue.end(), id) != g_queue.end();
 }
@@ -583,14 +593,19 @@ bool yt_downloading(const std::string& id)
 void yt_prefetch(const std::vector<std::string>& ids)
 {
     std::vector<std::string> plex;
-    for (const auto& id : ids)
+    size_t folder = 0;   // folder tracks are files already: nothing to fetch
+    for (const auto& id : ids) {
         if (plex_track(id)) plex.push_back(id);
-    if (!plex.empty()) { plex_prefetch(plex); if (plex.size() == ids.size()) return; }
+        else if (folder_track(id)) ++folder;
+    }
+    if (!plex.empty()) plex_prefetch(plex);
+    if (plex.size() + folder == ids.size()) return;
     if (!g_ready) return;
     std::lock_guard<std::mutex> lk(g_mu);
     if (!g_cache_mb || g_quit) return;
     for (const auto& id : ids)
-        if (!id.empty() && !plex_track(id) && std::find(g_queue.begin(), g_queue.end(), id) == g_queue.end()) g_queue.push_back(id);
+        if (!id.empty() && !plex_track(id) && !folder_track(id) && std::find(g_queue.begin(), g_queue.end(), id) == g_queue.end())
+            g_queue.push_back(id);
     while (g_queue.size() > 4) g_queue.pop_front();
     g_cv.notify_all();
 }

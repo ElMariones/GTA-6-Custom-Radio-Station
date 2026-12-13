@@ -44,7 +44,7 @@ static void apply_live_option(const fm::menu::Field& f) {
     }
     if ((f.key=="station_name" || f.key=="song_lines") && g_cfg.wheel_mode && g_cfg.custom_text && fm::text_hook_ready()) {
         const auto np=g_engine.now_playing();
-        if (f.key=="station_name") fm::text_hook_set(g_cfg.show_song ? wheel_label(np) : g_cfg.station_name);
+        if (f.key=="station_name") fm::text_hook_set(g_cfg.show_song && g_active_slot==0 ? wheel_label(np) : slot_name(0));
         else fm::text_hook_set_song(g_cfg.song_lines ? cut_text(np.title) : "",g_cfg.song_lines ? cut_text(np.artist) : "");
     }
     if (f.key=="level_songs" || f.key=="level_mode" || f.key=="level_target")

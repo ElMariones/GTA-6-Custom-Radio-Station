@@ -14,6 +14,7 @@
 
 #include "text_hook.hpp"
 #include <vise_game.hpp>
+#include "wheel_inject.hpp"
 #include "wheel_probe.hpp"
 
 #include <windows.h>
@@ -82,6 +83,20 @@ bool write_text(uint8_t* str, const std::string& text)
     return true;
 }
 
+// Extra Custom stations (slots 1..kMaxCustomStations-1): each has its own name label
+// (custom_station_hash(slot)) and its own text object, in a separate block g_xmem:
+// +slot*0x10 the {vtable, text pointer} object, +0x800*slot / +0x800*slot+0x400 its two name buffers
+// (slot 0's entries are unused: slot 0 lives in g_mem as before).
+constexpr int kSlots = kMaxCustomStations;
+constexpr size_t kXMemSize = 0x800 * kSlots;
+uint8_t* g_xmem = nullptr;
+std::atomic<void*> g_xfake[kSlots];       // the object for slot k's label (null = not built)
+std::atomic<uint32_t> g_xlabel[kSlots];   // slot k's label
+std::atomic<int> g_nx{0};                 // > 0 once any extra slot has been built
+int g_xactive[kSlots] = {};
+size_t xobj(int slot) { return 0x10u * (size_t)slot; }
+size_t xbuf(int slot, int which) { return 0x800u * (size_t)slot + (which ? 0x400u : 0u); }
+
 // "Open": the radio wheel asks for this prompt every frame while it is on screen (song bar signal).
 constexpr uint32_t kWheelOpenLabel = 0x6CE078BDu;
 std::atomic<unsigned long long> g_open_ms{0};
@@ -104,6 +119,13 @@ void* __fastcall detour(uint32_t dict, uint32_t hash)
     if (hash == kWheelOpenLabel) g_open_ms.store(GetTickCount64(), std::memory_order_relaxed);
     if (hash == kCustomLabel) {
         if (void* f = g_fake.load()) return f;
+    }
+    if (g_nx.load(std::memory_order_acquire)) {
+        for (int k = 1; k < kSlots; ++k) {
+            if (hash != g_xlabel[k].load(std::memory_order_relaxed)) continue;
+            if (void* f = g_xfake[k].load(std::memory_order_acquire)) return f;
+            break;
+        }
     }
     if (g_song_ready.load(std::memory_order_acquire)) {
         for (const SongText& s : g_song) {
@@ -276,7 +298,15 @@ bool text_hook_ready() { return g_fake.load() != nullptr; }
 void text_hook_disable()
 {
     g_song_ready = false;
+    g_nx = 0;
+    for (int k = 1; k < kSlots; ++k) g_xfake[k] = nullptr;
     g_fake = nullptr;
+}
+
+uint32_t text_hook_station_label(int slot)
+{
+    if (slot == 0) return kCustomLabel;
+    return slot > 0 && slot < kSlots ? custom_station_hash(slot) : 0;
 }
 
 bool text_hook_build(LogFn L, const std::string& name)
@@ -335,6 +365,46 @@ bool text_hook_set(const std::string& text)
     if (!write_text(g_mem + kNameBuf[next], text)) return false;
     InterlockedExchange64(reinterpret_cast<volatile LONG64*>(g_mem + 8), (LONG64)(uintptr_t)(g_mem + kNameBuf[next]));
     g_active = next;
+    return true;
+}
+
+bool text_hook_build_station(LogFn L, int slot, const std::string& name)
+{
+    if (slot == 0) return text_hook_build(L, name);
+    if (slot < 1 || slot >= kSlots || name.empty()) return false;
+    // Reuses what text_hook_build learnt: the template's vtable (in Custom's object) and its encoding.
+    if (!g_fake.load() || !g_kind) return false;
+    if (g_xfake[slot].load()) return text_hook_set_station(slot, name);
+    const uint32_t label = text_hook_station_label(slot);
+    if (!label) return false;
+    if (!g_xmem) {
+        g_xmem = static_cast<uint8_t*>(VirtualAlloc(nullptr, kXMemSize, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+        if (!g_xmem) { L("text: alloc failed (station %d)", slot); return false; }
+    }
+    uint8_t* obj = g_xmem + xobj(slot);
+    memcpy(obj, g_mem, 0x10);   // vtable + text pointer of Custom's object
+    if (!write_text(g_xmem + xbuf(slot, 0), name)) return false;
+    memset(g_xmem + xbuf(slot, 1), 0, 0x400);
+    const uint64_t sp = (uint64_t)(uintptr_t)(g_xmem + xbuf(slot, 0));
+    memcpy(obj + 8, &sp, 8);
+    g_xactive[slot] = 0;
+    g_xlabel[slot].store(label, std::memory_order_release);
+    g_xfake[slot].store(obj, std::memory_order_release);
+    g_nx.store(1, std::memory_order_release);
+    L("text: Custom station %d label %08X now reads \"%s\"", slot, label, name.c_str());
+    return true;
+}
+
+bool text_hook_set_station(int slot, const std::string& text)
+{
+    if (slot == 0) return text_hook_set(text);
+    if (slot < 1 || slot >= kSlots || !g_xfake[slot].load() || !g_kind || text.empty()) return false;
+    // Same double buffering as text_hook_set.
+    const int next = g_xactive[slot] ^ 1;
+    if (!write_text(g_xmem + xbuf(slot, next), text)) return false;
+    InterlockedExchange64(reinterpret_cast<volatile LONG64*>(g_xmem + xobj(slot) + 8),
+                          (LONG64)(uintptr_t)(g_xmem + xbuf(slot, next)));
+    g_xactive[slot] = next;
     return true;
 }
 
